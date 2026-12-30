@@ -520,6 +520,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
+/// Bin paired differences symmetrically around zero, as (counts, origin, bin
+/// width). Both sides play the same table, so the differences move in its
+/// steps and need the same bin width rule as any other bankroll chart. Zero
+/// is always a bin edge: no bin mixes nights A won with nights B won.
+fn diff_histogram(diffs: &[i64], table_min_cents: i64) -> (Vec<u32>, i64, i64) {
+    let spread = diffs.iter().map(|d| d.abs()).max().unwrap_or(0).max(100);
+    let width = crate::store::money_bin_width(2 * spread, 256, table_min_cents);
+    let half = spread / width + 1;
+    let origin = -half * width;
+    let mut counts = vec![0u32; 2 * half as usize];
+    for &d in diffs {
+        counts[((d - origin) / width) as usize] += 1;
+    }
+    (counts, origin, width)
+}
+
 fn compute(
     cfg: &SimConfig,
     seed: u64,
@@ -562,22 +578,7 @@ fn compute(
     let b_hi = diffs.iter().filter(|&&d| d < -100).count() as u64;
     let close = n - a_hi - b_hi;
 
-    // Diff histogram: 256 bins symmetric around zero.
-    let spread = diffs
-        .last()
-        .copied()
-        .unwrap_or(0)
-        .abs()
-        .max(diffs.first().copied().unwrap_or(0).abs())
-        .max(100);
-    let bins = 256i64;
-    let width = (2 * spread / bins).max(1);
-    let origin = -spread;
-    let mut counts = vec![0u32; bins as usize];
-    for &d in &diffs {
-        let ix = ((d - origin) / width).clamp(0, bins - 1) as usize;
-        counts[ix] += 1;
-    }
+    let (counts, origin, width) = diff_histogram(&diffs, a_key.min_cents);
 
     // Deciles per side.
     let mut a_sorted: Vec<i64> = pairs.iter().map(|p| p.a_cents).collect();
@@ -617,5 +618,34 @@ fn compute(
         median_gap_session,
         max_gap_session,
         n,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_bins_follow_the_table_step_and_split_at_zero() {
+        for min in [500i64, 1000, 1500, 2500] {
+            // Every reachable difference once: a flat chart, or there is a comb.
+            for steps in [3i64, 40, 400, 3000] {
+                let diffs: Vec<i64> = (-steps..=steps).map(|k| k * min).collect();
+                let (counts, origin, width) = diff_histogram(&diffs, min);
+                assert_eq!(
+                    counts.iter().map(|&c| c as usize).sum::<usize>(),
+                    diffs.len()
+                );
+                assert_eq!(width % min, 0);
+                assert_eq!(origin % width, 0, "zero must be a bin edge");
+                assert!(counts.len() <= 258);
+                let filled: Vec<u32> = counts.iter().copied().filter(|&c| c > 0).collect();
+                let whole = &filled[1..filled.len() - 1]; // the ends may be partial
+                assert!(whole.iter().all(|&c| c as i64 == width / min), "{filled:?}");
+            }
+        }
+        // Two identical sides: nothing but zeros.
+        let (counts, _, _) = diff_histogram(&[0, 0, 0], 500);
+        assert_eq!(counts.iter().sum::<u32>(), 3);
     }
 }

@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The ending-bankroll chart showed regular peaks that were not real.** Bars
+  were sized from the budget alone, while money moves in steps set by the
+  table. $6 bars over results $5 apart hold two of them every $30 and one
+  everywhere else, so every fifth bar stood twice as tall; $3 bars left gaps
+  instead. Bars are now a whole multiple of the table minimum. The Duel's
+  per-night difference chart had the same fault and the same fix, and zero is
+  now always an edge between its bars. Only the drawing was wrong: the mean,
+  median, bust rate and P(ahead) never came from the bars.
+
 ## [0.5.5] - 2026-12-30
 
 A maintenance release. The app and the engine are unchanged from 0.5.4; what

@@ -197,7 +197,7 @@ fn finalize_min(
     let mut scratch = MinRun {
         min_cents,
         cols,
-        digests: crate::store::Digests::new(budget, horizon),
+        digests: crate::store::Digests::new(budget, horizon, min_cents),
         summary: None,
         sorted: None,
         fan: None,
@@ -341,7 +341,7 @@ pub fn start_anchor_job(
     min_index: usize,
     prog: craps_engine::Progression,
 ) -> AnchorJob {
-    use craps_engine::{run_session, session_seed, SeedPhase, StreamHist, Welford};
+    use craps_engine::{run_session, session_seed, SeedPhase, Welford};
     use rayon::prelude::*;
 
     let cell: Arc<Mutex<Option<crate::store::AnchorVariant>>> = Arc::new(Mutex::new(None));
@@ -393,7 +393,7 @@ pub fn start_anchor_job(
         if job_ctl.stop.load(std::sync::atomic::Ordering::Relaxed) {
             return; // cancelled: publish nothing, honestly
         }
-        let mut hist = StreamHist::new(((budget * 4 / 512).max(1) + 99) / 100 * 100);
+        let mut hist = crate::store::finals_hist(budget, min_cents);
         let mut mean = Welford::default();
         let mut busts = 0u64;
         let mut handle_sum = 0i64;

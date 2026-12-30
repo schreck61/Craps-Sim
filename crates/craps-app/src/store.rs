@@ -13,7 +13,8 @@
 
 use craps_engine::{
     budget_for_confidence, quantile_table, record_flags, summarize_horizon, summarize_ruin,
-    ExploreRow, HorizonStats, RuinStats, SessionRecord, StreamHist, Welford, QUANTILE_POINTS,
+    ExploreRow, HorizonStats, RuinStats, SessionRecord, StreamHist, Welford, HIST_BINS,
+    QUANTILE_POINTS,
 };
 
 use crate::config::SimConfig;
@@ -191,6 +192,46 @@ impl SortedViews {
     }
 }
 
+/// The histogram of ending bankrolls, for one table minimum.
+pub fn finals_hist(budget_cents: i64, table_min_cents: i64) -> StreamHist {
+    StreamHist::new(money_bin_width(
+        budget_cents * FINALS_AXIS_BUDGETS,
+        HIST_BINS as i64,
+        table_min_cents,
+    ))
+}
+
+/// How many budgets the ending-bankroll axis spans before it has to grow.
+const FINALS_AXIS_BUDGETS: i64 = 4;
+
+/// The narrowest bin that covers `range_cents` in at most `bins` bins and is
+/// a whole multiple of the table minimum.
+///
+/// Money moves in steps set by the table: a $5 pass line only ever changes a
+/// bankroll by multiples of $5. A bin that is not a multiple of that step
+/// holds one more reachable amount in some bins than in others -- $6 bins
+/// hold two at $60-65 and one at $66-71 -- and draws a regular comb of false
+/// peaks. The step divides the minimum for every built-in bet (a $6 place bet
+/// paying $7 steps by $1), so a multiple of the minimum gives every bin the
+/// same number of reachable amounts. Doubling the width keeps that true.
+pub fn money_bin_width(range_cents: i64, bins: i64, table_min_cents: i64) -> i64 {
+    let step = table_min_cents.max(1);
+    let narrowest = (range_cents.max(1) + bins - 1) / bins;
+    (narrowest + step - 1) / step * step
+}
+
+/// How many of the ending-bankroll bins to draw. Bins are as wide as the
+/// table minimum, so all 512 can reach far past any session and squash the
+/// data against the left edge. The axis spans four budgets, plus as many
+/// more as it takes to hold every occupied bin: nothing is ever cut off.
+pub fn finals_bins_shown(counts: &[u32], bin_width: i64, budget_cents: i64) -> usize {
+    let occupied = counts.iter().rposition(|&c| c > 0).map_or(0, |i| i + 1);
+    let (width, budget) = (bin_width.max(1), budget_cents.max(1));
+    let reach = (occupied as i64 * width + budget - 1) / budget;
+    let span = reach.max(FINALS_AXIS_BUDGETS) * budget;
+    (((span + width - 1) / width) as usize).min(counts.len())
+}
+
 /// Streaming display digests, updated per record by the collector. These are
 /// DISPLAY-ONLY during streaming: intermediate frames show whatever prefix
 /// happened to arrive. Final published statistics are recomputed from the
@@ -214,11 +255,9 @@ pub struct Digests {
 }
 
 impl Digests {
-    pub fn new(budget_cents: i64, horizon_rolls: u64) -> Self {
+    pub fn new(budget_cents: i64, horizon_rolls: u64, table_min_cents: i64) -> Self {
         Self {
-            // Whole-dollar bins: finals quantize to bet-size steps, and a
-            // sub-dollar bin width aliases against them (uneven combs).
-            finals_hist: StreamHist::new(((budget_cents * 4 / 512).max(1) + 99) / 100 * 100),
+            finals_hist: finals_hist(budget_cents, table_min_cents),
             rolls_hist: StreamHist::new(((horizon_rolls * 2 / 512) as i64).max(1)),
             outlays_hist: StreamHist::new(((budget_cents * 2 / 512).max(1) + 99) / 100 * 100),
             finals_mean: Welford::default(),
@@ -392,7 +431,7 @@ impl RunStore {
             .map(|&m| MinRun {
                 min_cents: m,
                 cols: Columns::new(col_slots),
-                digests: Digests::new(budget, horizon),
+                digests: Digests::new(budget, horizon, m),
                 summary: None,
                 sorted: None,
                 fan: None,
@@ -493,6 +532,91 @@ mod tests {
         }
     }
 
+    /// Bars must be a whole multiple of the step the money really moves in,
+    /// or some hold more reachable amounts than others and the chart shows a
+    /// comb of false peaks. Measures the step from simulated sessions.
+    #[test]
+    fn ending_bankroll_bins_never_split_the_money_step() {
+        use craps_engine::{run_horizon_session, BetSelection, Progression};
+        fn gcd(a: i64, b: i64) -> i64 {
+            if b == 0 {
+                a.abs()
+            } else {
+                gcd(b, a % b)
+            }
+        }
+        let rules = SimConfig::default().rules();
+        let pass = BetSelection::default();
+        let mut place = pass.clone();
+        place.set_place(6, true);
+        place.set_place(8, true);
+        let bets = [
+            pass.clone(),
+            BetSelection {
+                take_odds: true,
+                come_max: 2,
+                ..pass.clone()
+            },
+            BetSelection {
+                pass_line: false,
+                dont_pass: true,
+                take_odds: true,
+                ..pass.clone()
+            },
+            BetSelection {
+                hardways: [true; 4],
+                ..pass.clone()
+            },
+            BetSelection {
+                progression: Progression::Martingale,
+                ..pass
+            },
+            place,
+        ];
+        for min in [500, 1000, 1500, 2500] {
+            for budget in [30_000, 100_000, 60 * min + 700] {
+                for sel in &bets {
+                    let mut h = finals_hist(budget, min);
+                    let mut step = 0;
+                    for seed in 0..400 {
+                        let o = run_horizon_session(sel, &rules, min, budget, None, 400, seed);
+                        h.push(o.final_cents);
+                        if !o.busted {
+                            step = gcd(step, o.final_cents - budget);
+                        }
+                    }
+                    assert!(step > 0);
+                    assert_eq!(
+                        h.width() % step,
+                        0,
+                        "min {min} budget {budget} {sel:?}: bins of {} over steps of {step}",
+                        h.width()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ending_bankroll_axis_shows_every_session_without_running_away() {
+        // $300 at a $25 table: 512 bins would run to $12,800, 42 budgets.
+        let mut h = finals_hist(30_000, 2500);
+        h.push(0);
+        h.push(45_000);
+        let shown = finals_bins_shown(h.counts(), h.width(), 30_000);
+        assert_eq!(shown as i64 * h.width(), 120_000);
+        // One session past the axis adds a budget rather than being cut off.
+        h.push(120_000);
+        let shown = finals_bins_shown(h.counts(), h.width(), 30_000);
+        assert_eq!(shown as i64 * h.width(), 150_000);
+        // Far past everything, and with nothing in it at all.
+        h.push(9_000_000);
+        let shown = finals_bins_shown(h.counts(), h.width(), 30_000);
+        let drawn: u64 = h.counts()[..shown].iter().map(|&c| c as u64).sum();
+        assert_eq!(drawn, h.total());
+        assert_eq!(finals_bins_shown(&[0; HIST_BINS], 2500, 30_000), 48);
+    }
+
     #[test]
     fn columns_restore_canonical_order_from_shuffled_batches() {
         let mut cols = Columns::new(100);
@@ -534,7 +658,7 @@ mod tests {
         let mut m = MinRun {
             min_cents: 500,
             cols: Columns::new(100),
-            digests: Digests::new(30_000, 400),
+            digests: Digests::new(30_000, 400, 500),
             summary: None,
             sorted: None,
             fan: None,

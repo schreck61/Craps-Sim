@@ -340,6 +340,8 @@ pub fn horizon_chart(
             }
         }
 
+        counts.truncate(crate::store::finals_bins_shown(&counts, bin_width, budget));
+
         // The House Line draws only where the engine computes a closed form:
         // flat stakes, no quit target (spec scope guard).
         // `closed_form_applies()` is the load-bearing half. With a
@@ -521,6 +523,7 @@ pub fn horizon_chart(
             if let Some(pv) = &prev_variant {
                 let mut pc = pv.counts.clone();
                 pc[0] = pc[0].saturating_sub(pv.busts.min(pc[0] as u64) as u32);
+                pc.truncate(crate::store::finals_bins_shown(&pc, pv.bin_width, budget));
                 let pd = histogram::HistogramData {
                     counts: &pc,
                     bin_width: pv.bin_width,
