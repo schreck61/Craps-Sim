@@ -5,6 +5,33 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-30
+
+A maintenance release. The app and the engine are unchanged from 0.5.4; what
+moved is the code they depend on.
+
+### Security
+
+- **D-Bus, Linux only.** zbus moves to 5.19.2 and zvariant to 5.15.2, past
+  RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0741. A malformed
+  message from another program could cut the app off from D-Bus, which it uses
+  for file dialogs and screen reader support, or use up its memory or cause a
+  panic.
+- **URL parsing, all platforms.** url moves to 2.5.9, past RUSTSEC-2026-0592, a
+  stack overflow on deeply nested `blob:` URLs. Nothing in Craps Sim's own code
+  parses URLs.
+- **File attributes, Linux only.** rustix moves to 1.1.6, past
+  RUSTSEC-2026-0486, an unsoundness in its xattr functions.
+
+### Changed
+
+- Dependencies whose locked versions were withdrawn from crates.io move to
+  current ones: async-executor, clipboard-win, owned_ttf_parser,
+  pin-project-lite and serde. ab_glyph moves with owned_ttf_parser, which it
+  has to match.
+- The weekly dependency check now fails the build on a new advisory or a
+  withdrawn crate. It used to file an issue and pass.
+
 ## [0.5.4] - 2026-09-01
 
 Closes the last gap 0.5.2 and 0.5.3 both recorded rather than fixed: pressing
