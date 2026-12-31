@@ -414,7 +414,9 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(pixels_per_point);
         ctx.begin_pass(egui::RawInput::default());
-        let _ = ctx.end_pass();
+        // Nothing uploads this pass's textures, and egui panics in debug
+        // builds if they are dropped without being cleared.
+        ctx.end_pass().textures_delta.clear();
         ctx
     }
 
