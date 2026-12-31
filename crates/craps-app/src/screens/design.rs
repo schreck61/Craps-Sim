@@ -167,6 +167,9 @@ fn bet_rail(app: &mut App, ui: &mut egui::Ui, focus: Option<FragmentId>) {
     let t = app.theme.clone();
     let rules = app.cfg.rules();
     let start = ui.cursor().min;
+    // Read before anything is laid out: a row that overflows widens what
+    // `available_width` reports afterwards.
+    let column_width = ui.available_width();
 
     section_heading(ui, &t, "Bets");
     let sel = &mut app.cfg.sel;
@@ -215,7 +218,9 @@ fn bet_rail(app: &mut App, ui: &mut egui::Ui, focus: Option<FragmentId>) {
         }
         edge_tick(ui, &t, bet_edge(EdgeBet::DontCome, &rules).as_f64());
     });
-    ui.horizontal(|ui| {
+    // Wrapped: the note is longer than the column in the default window, and
+    // would run on into the one beside it.
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut sel.take_odds, "Take/lay odds (line + come)");
         if sel.take_odds {
             egui::ComboBox::from_id_salt("odds")
@@ -351,16 +356,18 @@ fn bet_rail(app: &mut App, ui: &mut egui::Ui, focus: Option<FragmentId>) {
         }
     }
 
-    // Progression picker: 12 cards with a stake-sequence sparkline each.
+    // Progression picker: 12 cards with a stake-sequence sparkline each, as
+    // many to a row as the column holds.
     section_heading(ui, &t, "Bet Pressing");
     let prog_start = ui.cursor().min;
+    let (per_row, card_width) = card_layout(column_width);
     egui::Grid::new("progressions")
-        .num_columns(3)
-        .spacing([8.0, 8.0])
+        .num_columns(per_row)
+        .spacing([CARD_GAP, CARD_GAP])
         .show(ui, |ui| {
             for (k, p) in Progression::ALL.into_iter().enumerate() {
-                progression_card(app, ui, p);
-                if k % 3 == 2 {
+                progression_card(app, ui, p, card_width);
+                if (k + 1) % per_row == 0 {
                     ui.end_row();
                 }
             }
@@ -378,9 +385,27 @@ fn bet_rail(app: &mut App, ui: &mut egui::Ui, focus: Option<FragmentId>) {
     }
 }
 
+const CARD_GAP: f32 = 8.0;
+/// Narrowest and widest a progression card gets, frame included. Any
+/// narrower and the longest name leaves no room for its sparkline.
+const CARD_WIDTH: std::ops::RangeInclusive<f32> = 200.0..=228.0;
+/// What the card's frame adds to its content: an 8 pt margin and a 1 pt
+/// stroke on each side.
+const CARD_FRAME: f32 = 18.0;
+
+/// Cards per row (at most three) and the width of each, frame included, so
+/// that a row never outgrows the column. A row that does is drawn underneath
+/// the right column, whose Engine section then opens on top of it.
+fn card_layout(column_width: f32) -> (usize, f32) {
+    let fits = (column_width + CARD_GAP) / (CARD_WIDTH.start() + CARD_GAP);
+    let per_row = (fits as usize).clamp(1, 3);
+    let share = (column_width + CARD_GAP) / per_row as f32 - CARD_GAP;
+    (per_row, share.min(*CARD_WIDTH.end()))
+}
+
 /// One progression card: name, always-visible description, and a 60×20
 /// stake-sequence sparkline over the canonical W-W-L-W-L-L pattern.
-fn progression_card(app: &mut App, ui: &mut egui::Ui, p: Progression) {
+fn progression_card(app: &mut App, ui: &mut egui::Ui, p: Progression, width: f32) {
     let t = app.theme.clone();
     let selected = app.cfg.sel.progression == p;
     let fill = if selected { t.surface2 } else { t.surface };
@@ -395,7 +420,7 @@ fn progression_card(app: &mut App, ui: &mut egui::Ui, p: Progression) {
         .corner_radius(6)
         .inner_margin(8.0)
         .show(ui, |ui| {
-            ui.set_width(210.0);
+            ui.set_width(width - CARD_FRAME);
             ui.set_min_height(96.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
@@ -429,7 +454,9 @@ fn progression_card(app: &mut App, ui: &mut egui::Ui, p: Progression) {
 /// staircase is visible before it is chosen.
 fn sparkline(ui: &mut egui::Ui, t: &crate::ui::theme::Theme, p: Progression) {
     let stakes = craps_engine::progression_preview(p);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(60.0, 20.0), Sense::hover());
+    // Gives way to the name in the narrowest cards rather than crossing it.
+    let width = ui.available_width().min(60.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::hover());
     let max = stakes.iter().copied().fold(1i64, i64::max) as f32;
     let n = stakes.len() as f32;
     let mut pts = Vec::with_capacity(stakes.len() * 2);
@@ -658,8 +685,9 @@ fn right_column(app: &mut App, ui: &mut egui::Ui, focus: Option<FragmentId>) {
 
             ui.label("Come odds on come-out");
             ui.checkbox(&mut app.cfg.come_odds_work_on_comeout, "working");
-            ui.add_space(12.0);
-            ui.label("Place the point:");
+            ui.end_row();
+
+            ui.label("Place the point");
             ui.checkbox(&mut app.cfg.place_the_point, "allowed")
                 .on_hover_text(
                     "Most tables will sell you a place bet on the number the \
@@ -1054,4 +1082,26 @@ fn paste_sentence(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_of_cards_never_outgrows_its_column() {
+        // 200 is one card; the minimum window gives this column about 415.
+        for column in 200..2000 {
+            let column = column as f32;
+            let (per_row, width) = card_layout(column);
+            let row = per_row as f32 * (width + CARD_GAP) - CARD_GAP;
+            assert!(row <= column + 0.01, "{per_row} × {width} in {column}");
+            assert!(
+                CARD_WIDTH.contains(&(width + 0.01)) || width == *CARD_WIDTH.end(),
+                "{width} wide in {column}"
+            );
+        }
+        assert_eq!(card_layout(415.0).0, 2);
+        assert_eq!(card_layout(777.0), (3, 228.0));
+    }
 }

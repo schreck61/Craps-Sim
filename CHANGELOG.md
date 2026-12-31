@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Opening Engine on Design drew it over the pressing cards.** The cards were
+  a fixed width, three to a row, which is wider than their half of the window
+  unless the window is about 1670 points across; the default is 1280. The third
+  card ran under the column beside it. There are now as many to a row as fit.
+- The note beside Take/lay odds ran into the Table section the same way, and
+  now wraps.
+- "Place the point" has a line of its own under House Rules. It shared one with
+  come odds and was cut off at the window's edge at the smallest size.
+- Debug builds no longer crash on opening Design, so a plain `cargo run` or
+  `cargo test` works. Release builds, including every download, were not
+  affected.
+
 ## [0.5.6] - 2026-12-30
 
 Corrects two charts that drew a pattern the results did not have.

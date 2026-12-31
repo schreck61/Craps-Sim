@@ -775,3 +775,66 @@ fn the_bet_rail_is_not_part_of_a_strategy_scenario() {
     );
     assert_eq!(sentence, crate::sentence::render_text(&h.state().cfg));
 }
+
+// ---------------------------------------------------------------------------
+// Layout: Design's two columns stay out of each other's way
+// ---------------------------------------------------------------------------
+
+/// Nothing in Design's left column may reach the right one, and nothing in
+/// the right one may leave the window. egui clips neither, so a row that is
+/// too wide is simply drawn over its neighbour: the pressing cards sat under
+/// the Engine section, and showed through it once it was opened.
+#[test]
+fn design_columns_do_not_overlap() {
+    // The smallest window the app allows, its default, and two wider ones.
+    for width in [1100.0, 1280.0, 1440.0, 1800.0] {
+        let mut harness = Harness::builder()
+            .with_size(vec2(width, 1700.0))
+            .build_eframe(|cc| {
+                let mut app = App::new(cc);
+                small_cfg(&mut app);
+                // The longest form of every row that has one.
+                app.cfg.sel.take_odds = true;
+                app.cfg.sel.come_max = 2;
+                app.cfg.sel.dont_come_max = 2;
+                app
+            });
+        settle(&mut harness, 3);
+        harness.get_by_label("Engine").click();
+        // Long enough for the section to finish opening.
+        settle(&mut harness, 40);
+
+        let boundary = harness.get_by_label("Bankroll & Session").rect().left();
+        let engine_last = harness.get_by_label("Explorer flat betting only").rect();
+        assert!(engine_last.left() >= boundary);
+
+        let top = harness.get_by_label("Bets").rect().top();
+        let mut left = 0;
+        for p in craps_engine::Progression::ALL {
+            for text in [p.label(), p.description()] {
+                // The scenario sentence and rail can repeat a name.
+                for node in harness.get_all_by_label(text) {
+                    let r = node.rect();
+                    if r.top() > top && r.left() > 235.0 {
+                        assert!(r.right() < boundary, "{text:?} at {r:?}, width {width}");
+                        left += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(left, 2 * craps_engine::Progression::ALL.len());
+
+        let note = harness
+            .get_by_label("edge exactly 0 — the only free bet in the house")
+            .rect();
+        assert!(note.right() < boundary, "odds note {note:?}, width {width}");
+        for node in harness.get_all_by_label("at once") {
+            let r = node.rect();
+            assert!(r.right() < boundary, "come row {r:?}, width {width}");
+        }
+        for text in ["working", "allowed"] {
+            let r = harness.get_by_label(text).rect();
+            assert!(r.right() < width, "{text:?} at {r:?}, width {width}");
+        }
+    }
+}
